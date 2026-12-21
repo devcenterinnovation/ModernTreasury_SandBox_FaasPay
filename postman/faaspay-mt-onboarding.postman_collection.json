@@ -1,0 +1,1007 @@
+{
+  "info": {
+    "name": "FaaSPay MT Onboarding",
+    "description": "Tests for faaspay-mt-onboarding (FaaSPay \u2194 Modern Treasury sandbox).\n\n**Setup:** import the environment file, set `apiKey` (one of INTERNAL_API_KEYS) and `webhookKey` (MT_WEBHOOK_KEY), select the environment.\n\n**Happy path:** run folder \"1. Onboarding flow\" in order (Collection Runner works). Each run creates a NEW sandbox customer with a random fake SSN, so it never collides with earlier runs.\nThe \"wait\" requests poll until MT's webhook flips the status; give each a few seconds (Runner delay 3000ms recommended).\n\nFolders 0 and 2 can run on their own (Duplicate SSN is skipped unless folder 1 ran first). Folder 3 needs ids from folder 1.\n\n**Never put real identity data or live keys in this collection.**",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "customerId",
+      "value": ""
+    },
+    {
+      "key": "mtLegalEntityId",
+      "value": ""
+    },
+    {
+      "key": "accountId",
+      "value": ""
+    },
+    {
+      "key": "mtInternalAccountId",
+      "value": ""
+    },
+    {
+      "key": "externalRef",
+      "value": ""
+    },
+    {
+      "key": "fakeSsn",
+      "value": ""
+    },
+    {
+      "key": "termsAcceptedAt",
+      "value": ""
+    },
+    {
+      "key": "randomCustomerId",
+      "value": "00000000-0000-4000-8000-000000000000"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Health",
+      "item": [
+        {
+          "name": "Health check",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 ok', () => pm.response.to.have.status(200));",
+                  "pm.test('db reachable', () => pm.expect(pm.response.json().status).to.eql('ok'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Onboarding flow",
+      "item": [
+        {
+          "name": "Create customer (individual KYC)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;",
+                  "const pad = (n, w) => String(n).padStart(w, '0');",
+                  "pm.collectionVariables.set('fakeSsn', pad(rand(100, 665), 3) + pad(rand(1, 99), 2) + pad(rand(1, 9999), 4));",
+                  "pm.collectionVariables.set('externalRef', 'usr_pm_' + Date.now());",
+                  "pm.collectionVariables.set('termsAcceptedAt', new Date().toISOString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 created', () => pm.response.to.have.status(201));",
+                  "const c = pm.response.json();",
+                  "pm.test('linked to MT legal entity', () => pm.expect(c.mtLegalEntityId).to.be.a('string'));",
+                  "pm.test('kyc pending or active', () => pm.expect(['pending', 'active']).to.include(c.kycStatus));",
+                  "pm.test('no PII echoed back', () => pm.expect(c).to.not.have.any.keys('firstName', 'dateOfBirth', 'identification'));",
+                  "pm.collectionVariables.set('customerId', c.id);",
+                  "pm.collectionVariables.set('mtLegalEntityId', c.mtLegalEntityId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "description": "Creates the MT legal entity. Pre-request script generates a unique externalRef and a fake SSN in non-issuable-safe ranges (area 100\u2013665).",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalRef\": \"{{externalRef}}\",\n  \"firstName\": \"Ada\",\n  \"lastName\": \"Testuser\",\n  \"dateOfBirth\": \"1990-05-14\",\n  \"email\": \"ada.test+{{externalRef}}@example.com\",\n  \"phone\": \"+12125550187\",\n  \"employmentStatus\": \"employed\",\n  \"address\": {\n    \"line1\": \"123 Main St\",\n    \"city\": \"New York\",\n    \"region\": \"NY\",\n    \"postalCode\": \"10001\",\n    \"country\": \"US\"\n  },\n  \"identification\": { \"type\": \"us_ssn\", \"number\": \"{{fakeSsn}}\", \"issuingCountry\": \"US\" },\n  \"termsOfUse\": { \"acceptedAt\": \"{{termsAcceptedAt}}\", \"ipAddress\": \"203.0.113.10\" }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/customers",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "customers"]
+            }
+          }
+        },
+        {
+          "name": "Create customer again (idempotency)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201', () => pm.response.to.have.status(201));",
+                  "pm.test('same customer id', () => pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('customerId')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "description": "Same externalRef \u2192 must return the same customer, no second MT legal entity.",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalRef\": \"{{externalRef}}\",\n  \"firstName\": \"Ada\",\n  \"lastName\": \"Testuser\",\n  \"dateOfBirth\": \"1990-05-14\",\n  \"email\": \"ada.test+{{externalRef}}@example.com\",\n  \"phone\": \"+12125550187\",\n  \"employmentStatus\": \"employed\",\n  \"address\": {\n    \"line1\": \"123 Main St\",\n    \"city\": \"New York\",\n    \"region\": \"NY\",\n    \"postalCode\": \"10001\",\n    \"country\": \"US\"\n  },\n  \"identification\": { \"type\": \"us_ssn\", \"number\": \"{{fakeSsn}}\", \"issuingCountry\": \"US\" },\n  \"termsOfUse\": { \"acceptedAt\": \"{{termsAcceptedAt}}\", \"ipAddress\": \"203.0.113.10\" }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/customers",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "customers"]
+            }
+          }
+        },
+        {
+          "name": "Wait for KYC active (webhook)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const s = pm.response.json().kycStatus;",
+                  "const tries = Number(pm.collectionVariables.get('kycTries') || 0);",
+                  "if (s !== 'active' && tries < 10) {",
+                  "  pm.collectionVariables.set('kycTries', tries + 1);",
+                  "  setTimeout(() => {}, 2000);",
+                  "  (pm.execution && pm.execution.setNextRequest ? pm.execution.setNextRequest(pm.info.requestName) : postman.setNextRequest(pm.info.requestName));",
+                  "} else {",
+                  "  pm.collectionVariables.unset('kycTries');",
+                  "  pm.test('kyc active', () => pm.expect(s).to.eql('active'));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "description": "Retries itself (up to ~10 times) until the legal_entity webhook marks the customer active.",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/customers/{{customerId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "customers", "{{customerId}}"]
+            }
+          }
+        },
+        {
+          "name": "Sync customer from MT (fallback)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "description": "Pulls status straight from MT. Use if a webhook was missed.",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/customers/{{customerId}}/sync",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "customers", "{{customerId}}", "sync"]
+            }
+          }
+        },
+        {
+          "name": "Open USD account",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201', () => pm.response.to.have.status(201));",
+                  "const a = pm.response.json();",
+                  "pm.test('linked to MT internal account', () => pm.expect(a.mtInternalAccountId).to.be.a('string'));",
+                  "pm.collectionVariables.set('accountId', a.id);",
+                  "pm.collectionVariables.set('mtInternalAccountId', a.mtInternalAccountId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currency\": \"USD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/customers/{{customerId}}/accounts",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "customers", "{{customerId}}", "accounts"]
+            }
+          }
+        },
+        {
+          "name": "Open USD account again (one per currency)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201', () => pm.response.to.have.status(201));",
+                  "pm.test('same account id', () => pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('accountId')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currency\": \"USD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/customers/{{customerId}}/accounts",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "customers", "{{customerId}}", "accounts"]
+            }
+          }
+        },
+        {
+          "name": "Wait for account active (webhook)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const a = pm.response.json();",
+                  "const tries = Number(pm.collectionVariables.get('acctTries') || 0);",
+                  "if (a.status !== 'active' && tries < 15) {",
+                  "  pm.collectionVariables.set('acctTries', tries + 1);",
+                  "  setTimeout(() => {}, 2000);",
+                  "  (pm.execution && pm.execution.setNextRequest ? pm.execution.setNextRequest(pm.info.requestName) : postman.setNextRequest(pm.info.requestName));",
+                  "} else {",
+                  "  pm.collectionVariables.unset('acctTries');",
+                  "  pm.test('account active', () => pm.expect(a.status).to.eql('active'));",
+                  "  pm.test('masked number + routing stored', () => {",
+                  "    pm.expect(a.accountNumberLast4).to.match(/^\\d{4}$/);",
+                  "    pm.expect(a.routingNumber).to.be.a('string');",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/accounts/{{accountId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "accounts", "{{accountId}}"]
+            }
+          }
+        },
+        {
+          "name": "List customer accounts",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('one account', () => pm.expect(pm.response.json()).to.have.lengthOf(1));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/customers/{{customerId}}/accounts",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "customers", "{{customerId}}", "accounts"]
+            }
+          }
+        },
+        {
+          "name": "Get bank details (full number, live from MT)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('no-store', () => pm.expect(pm.response.headers.get('Cache-Control')).to.eql('no-store'));",
+                  "const d = pm.response.json();",
+                  "pm.test('full account number returned', () => pm.expect(d.accountNumber, 'null \u2192 MT privacy setting withholds numbers').to.be.a('string'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "description": "Needs MT data-privacy setting that returns full account numbers. Response is Cache-Control: no-store.",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/accounts/{{accountId}}/bank-details",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "accounts", "{{accountId}}", "bank-details"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Negative cases",
+      "item": [
+        {
+          "name": "No API key \u2192 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('401', () => pm.response.to.have.status(401));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/customers/{{randomCustomerId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "customers", "{{randomCustomerId}}"]
+            }
+          }
+        },
+        {
+          "name": "Wrong API key \u2192 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('401', () => pm.response.to.have.status(401));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "definitely-not-a-valid-key"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/customers/{{randomCustomerId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "customers", "{{randomCustomerId}}"]
+            }
+          }
+        },
+        {
+          "name": "Invalid body \u2192 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400', () => pm.response.to.have.status(400));",
+                  "const msg = JSON.stringify(pm.response.json().message);",
+                  "pm.test('flags phone format', () => pm.expect(msg).to.include('E.164'));",
+                  "pm.test('rejects unknown fields', () => pm.expect(msg).to.include('isAdmin should not exist'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalRef\": \"usr_invalid\",\n  \"firstName\": \"Ada\",\n  \"lastName\": \"Testuser\",\n  \"dateOfBirth\": \"1990-05-14\",\n  \"email\": \"not-an-email\",\n  \"phone\": \"212-555-0187\",\n  \"isAdmin\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/customers",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "customers"]
+            }
+          }
+        },
+        {
+          "name": "Under 18 \u2192 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.collectionVariables.set('termsAcceptedAt', new Date().toISOString());"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('400', () => pm.response.to.have.status(400));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalRef\": \"minor_{{$timestamp}}\",\n  \"firstName\": \"Ada\",\n  \"lastName\": \"Testuser\",\n  \"dateOfBirth\": \"2015-01-01\",\n  \"email\": \"ada.test+{{externalRef}}@example.com\",\n  \"phone\": \"+12125550187\",\n  \"employmentStatus\": \"employed\",\n  \"address\": {\n    \"line1\": \"123 Main St\",\n    \"city\": \"New York\",\n    \"region\": \"NY\",\n    \"postalCode\": \"10001\",\n    \"country\": \"US\"\n  },\n  \"identification\": { \"type\": \"us_ssn\", \"number\": \"{{fakeSsn}}\", \"issuingCountry\": \"US\" },\n  \"termsOfUse\": { \"acceptedAt\": \"{{termsAcceptedAt}}\", \"ipAddress\": \"203.0.113.10\" }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/customers",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "customers"]
+            }
+          }
+        },
+        {
+          "name": "Duplicate SSN \u2192 422 from MT",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Needs the SSN created by '1. Onboarding flow' in this session.",
+                  "if (!pm.collectionVariables.get('fakeSsn')) {",
+                  "  console.log('Skipping: run \"1. Onboarding flow\" first');",
+                  "  pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422', () => pm.response.to.have.status(422));",
+                  "pm.test('provider error', () => pm.expect(pm.response.json().error).to.eql('ProviderValidationError'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "description": "Reuses the SSN from the last \"Create customer\" run under a new externalRef. MT rejects it; service passes the message through as 422.",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalRef\": \"usr_dupe_{{$timestamp}}\",\n  \"firstName\": \"Ada\",\n  \"lastName\": \"Testuser\",\n  \"dateOfBirth\": \"1990-05-14\",\n  \"email\": \"ada.test+{{externalRef}}@example.com\",\n  \"phone\": \"+12125550187\",\n  \"employmentStatus\": \"employed\",\n  \"address\": {\n    \"line1\": \"123 Main St\",\n    \"city\": \"New York\",\n    \"region\": \"NY\",\n    \"postalCode\": \"10001\",\n    \"country\": \"US\"\n  },\n  \"identification\": { \"type\": \"us_ssn\", \"number\": \"{{fakeSsn}}\", \"issuingCountry\": \"US\" },\n  \"termsOfUse\": { \"acceptedAt\": \"{{termsAcceptedAt}}\", \"ipAddress\": \"203.0.113.10\" }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/customers",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "customers"]
+            }
+          }
+        },
+        {
+          "name": "Malformed currency \u2192 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('400', () => pm.response.to.have.status(400));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currency\": \"usd\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/customers/{{randomCustomerId}}/accounts",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "customers", "{{randomCustomerId}}", "accounts"]
+            },
+            "description": "Format check only. Whether a well-formed currency (EUR, GBP\u2026) can be opened is decided by MT for your connection."
+          }
+        },
+        {
+          "name": "Unknown customer \u2192 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('404', () => pm.response.to.have.status(404));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/customers/00000000-0000-4000-8000-000000000000",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "customers", "00000000-0000-4000-8000-000000000000"]
+            }
+          }
+        },
+        {
+          "name": "Non-UUID id \u2192 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('400', () => pm.response.to.have.status(400));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/customers/not-a-uuid",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "customers", "not-a-uuid"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Webhooks (simulated)",
+      "description": "Signed locally with webhookKey. The service re-fetches the object from MT, so the ids must be real sandbox ids (set by folder 1).",
+      "item": [
+        {
+          "name": "Unsigned webhook \u2192 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('401', () => pm.response.to.have.status(401));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-topic",
+                "value": "legal_entity"
+              },
+              {
+                "key": "x-webhook-id",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"activated\",\n  \"data\": {\n    \"id\": \"x\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/modern-treasury",
+              "host": ["{{baseUrl}}"],
+              "path": ["webhooks", "modern-treasury"]
+            }
+          }
+        },
+        {
+          "name": "Signed legal_entity webhook \u2192 processed",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Signs the body exactly like Modern Treasury: hex(HMAC-SHA256(webhookKey, rawBody)).",
+                  "const body = JSON.stringify({ event: 'activated', data: { id: pm.environment.get('mtLegalEntityId') || pm.collectionVariables.get('mtLegalEntityId') } });",
+                  "pm.request.body.update(body);",
+                  "const key = pm.environment.get('webhookKey');",
+                  "if (!key) throw new Error('Set webhookKey in the environment (same value as MT_WEBHOOK_KEY)');",
+                  "const cryptoJs = require('crypto-js');",
+                  "const sig = cryptoJs.HmacSHA256(body, key).toString(cryptoJs.enc.Hex);",
+                  "pm.request.headers.upsert({ key: 'x-signature', value: sig });",
+                  "pm.request.headers.upsert({ key: 'x-topic', value: 'legal_entity' });",
+                  "pm.request.headers.upsert({ key: 'x-webhook-id', value: pm.variables.replaceIn('{{$guid}}') });",
+                  "pm.request.headers.upsert({ key: 'x-live-mode', value: 'false' });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('processed', () => pm.expect(pm.response.json().outcome).to.eql('processed'));",
+                  "pm.collectionVariables.set('lastWebhookId', pm.request.headers.get('x-webhook-id'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/modern-treasury",
+              "host": ["{{baseUrl}}"],
+              "path": ["webhooks", "modern-treasury"]
+            }
+          }
+        },
+        {
+          "name": "Replay same webhook \u2192 duplicate",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Signs the body exactly like Modern Treasury: hex(HMAC-SHA256(webhookKey, rawBody)).",
+                  "const body = JSON.stringify({ event: 'activated', data: { id: pm.environment.get('mtLegalEntityId') || pm.collectionVariables.get('mtLegalEntityId') } });",
+                  "pm.request.body.update(body);",
+                  "const key = pm.environment.get('webhookKey');",
+                  "if (!key) throw new Error('Set webhookKey in the environment (same value as MT_WEBHOOK_KEY)');",
+                  "const cryptoJs = require('crypto-js');",
+                  "const sig = cryptoJs.HmacSHA256(body, key).toString(cryptoJs.enc.Hex);",
+                  "pm.request.headers.upsert({ key: 'x-signature', value: sig });",
+                  "pm.request.headers.upsert({ key: 'x-topic', value: 'legal_entity' });",
+                  "pm.request.headers.upsert({ key: 'x-webhook-id', value: pm.variables.replaceIn('{{$guid}}') });",
+                  "pm.request.headers.upsert({ key: 'x-live-mode', value: 'false' });",
+                  "pm.request.headers.upsert({ key: 'x-webhook-id', value: pm.collectionVariables.get('lastWebhookId') });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('duplicate', () => pm.expect(pm.response.json().outcome).to.eql('duplicate'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/modern-treasury",
+              "host": ["{{baseUrl}}"],
+              "path": ["webhooks", "modern-treasury"]
+            }
+          }
+        },
+        {
+          "name": "Live-mode webhook in sandbox \u2192 ignored",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Signs the body exactly like Modern Treasury: hex(HMAC-SHA256(webhookKey, rawBody)).",
+                  "const body = JSON.stringify({ event: 'activated', data: { id: pm.environment.get('mtLegalEntityId') || pm.collectionVariables.get('mtLegalEntityId') } });",
+                  "pm.request.body.update(body);",
+                  "const key = pm.environment.get('webhookKey');",
+                  "if (!key) throw new Error('Set webhookKey in the environment (same value as MT_WEBHOOK_KEY)');",
+                  "const cryptoJs = require('crypto-js');",
+                  "const sig = cryptoJs.HmacSHA256(body, key).toString(cryptoJs.enc.Hex);",
+                  "pm.request.headers.upsert({ key: 'x-signature', value: sig });",
+                  "pm.request.headers.upsert({ key: 'x-topic', value: 'legal_entity' });",
+                  "pm.request.headers.upsert({ key: 'x-webhook-id', value: pm.variables.replaceIn('{{$guid}}') });",
+                  "pm.request.headers.upsert({ key: 'x-live-mode', value: 'false' });",
+                  "pm.request.headers.upsert({ key: 'x-live-mode', value: 'true' });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('ignored', () => pm.expect(pm.response.json().outcome).to.eql('ignored'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/modern-treasury",
+              "host": ["{{baseUrl}}"],
+              "path": ["webhooks", "modern-treasury"]
+            }
+          }
+        },
+        {
+          "name": "Signed internal_account webhook \u2192 processed",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Signs the body exactly like Modern Treasury: hex(HMAC-SHA256(webhookKey, rawBody)).",
+                  "const body = JSON.stringify({ event: 'activated', data: { id: pm.environment.get('mtInternalAccountId') || pm.collectionVariables.get('mtInternalAccountId') } });",
+                  "pm.request.body.update(body);",
+                  "const key = pm.environment.get('webhookKey');",
+                  "if (!key) throw new Error('Set webhookKey in the environment (same value as MT_WEBHOOK_KEY)');",
+                  "const cryptoJs = require('crypto-js');",
+                  "const sig = cryptoJs.HmacSHA256(body, key).toString(cryptoJs.enc.Hex);",
+                  "pm.request.headers.upsert({ key: 'x-signature', value: sig });",
+                  "pm.request.headers.upsert({ key: 'x-topic', value: 'internal_account' });",
+                  "pm.request.headers.upsert({ key: 'x-webhook-id', value: pm.variables.replaceIn('{{$guid}}') });",
+                  "pm.request.headers.upsert({ key: 'x-live-mode', value: 'false' });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('processed', () => pm.expect(pm.response.json().outcome).to.eql('processed'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/modern-treasury",
+              "host": ["{{baseUrl}}"],
+              "path": ["webhooks", "modern-treasury"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
