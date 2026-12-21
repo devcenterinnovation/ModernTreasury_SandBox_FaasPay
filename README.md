@@ -172,11 +172,11 @@ passed through from FaaSPay. Don't send this server's IP.
 The e2e suite **truncates** its database, so point it at a disposable database that has already
 been migrated.
 
-## Open questions for the FaaSPay team
+## Open questions for the team
 
 1. **Which currencies?** The service accepts any well-formed currency code, and MT decides what your
-   connection supports. The SDK only types USD, CAD and stablecoins for creating internal accounts.
-   MT's docs treat EUR and GBP as foreign-currency accounts held at a connected bank, which your MT
+   connection supports. The SDK only types USD,and stablecoins for creating internal accounts.
+   MT's docs treat EUR, CAD  and GBP as foreign-currency accounts held at a connected bank, which your MT
    account manager sets up.
 2. **KYC for Canadian users.** Non-US users need a national ID or tax ID plus an ID document with an
    uploaded image. Document upload isn't implemented yet; MT's Documents API is the next piece to
