@@ -50,6 +50,8 @@ export const customers = pgTable('customers', {
   externalRef: text('external_ref').notNull().unique(),
   mtLegalEntityId: text('mt_legal_entity_id').unique(),
   kycStatus: kycStatus('kyc_status').notNull().default('creating'),
+  /** 'individual' or 'business': which MT legal entity shape was sent. */
+  customerType: text('customer_type').notNull().default('individual'),
   ...timestamps,
 });
 

@@ -6,6 +6,7 @@ import { ApiKeyGuard } from './common/api-key.guard';
 import { ModernTreasuryExceptionFilter } from './common/modern-treasury-exception.filter';
 import { AppConfig } from './config/app-config.service';
 import { ConfigModule } from './config/config.module';
+import { BusinessesModule } from './businesses/businesses.module';
 import { CustomersModule } from './customers/customers.module';
 import { DatabaseModule } from './database/database.module';
 import { HealthController } from './health/health.controller';
@@ -42,6 +43,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
     DatabaseModule,
     ModernTreasuryModule,
     CustomersModule,
+    BusinessesModule,
     WebhooksModule,
   ],
   controllers: [HealthController],

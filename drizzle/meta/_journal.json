@@ -15,6 +15,13 @@
       "when": 1797593450546,
       "tag": "0001_married_captain_stacy",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797965466709,
+      "tag": "0002_brief_madrox",
+      "breakpoints": true
     }
   ]
 }
